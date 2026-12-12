@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FFmpeg · yt-dlp 통합 WebUI</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_v) }}">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1>FFmpeg · yt-dlp WebUI</h1>
+      <div class="mode-switch" role="tablist">
+        <button type="button" id="sw_ff" class="on" data-view="ff">FFmpeg 작업</button>
+        <button type="button" id="sw_yt" data-view="yt">유튜브 다운로더</button>
+      </div>
+    </div>
+    <div class="sysbar">
+      <div class="tools" id="tools" aria-live="polite">도구 확인 중…</div>
+      <button class="small" id="btnTools" type="button">서버·도구 확인</button>
+    </div>
+    <p class="toolerr" id="toolErr" hidden></p>
+  </header>
+
+  <!-- ═══════════════ FFmpeg 뷰 ═══════════════ -->
+  <div id="view_ff" class="view on">
+    <div class="split"><div class="split-main">
+    <div class="ff-card" id="ext_card">
+      <h2>외부 링크 <span class="sub">(영상·오디오 직접 주소를 붙여넣으면 입력 파일로 사용합니다. 결과는 아래 작업 폴더에 저장됩니다)</span></h2>
+      <div class="row">
+        <input id="ext_url" style="flex:1;min-width:240px" placeholder="https://…/video.mp4 · .m3u8 등 주소를 붙여넣기" autocomplete="off" spellcheck="false">
+        <button id="ext_use" class="pri" type="button">입력으로 사용</button>
+        <button id="ext_clear" type="button" hidden>해제</button>
+      </div>
+      <p id="ext_msg" class="sub ext-msg" style="margin:8px 0 0"></p>
+    </div>
+
+    <div class="ff-card">
+      <h2>작업 폴더 <span class="sub">(여기서 고른 파일을 변환하고, 결과도 이 폴더에 저장됩니다)</span></h2>
+      <div class="row">
+        <button id="up_dir" class="sm" type="button">⬆ 상위</button>
+        <input id="path" style="flex:1;min-width:240px" placeholder="폴더 경로를 붙여넣고 Enter">
+        <button id="refresh" class="sm" type="button">새로고침</button>
+        <button id="open_cwd" class="sm" type="button" title="파일 탐색기에서 이 폴더 열기">📂 폴더 열기</button>
+      </div>
+      <div id="drives" class="row" style="margin-top:6px"></div>
+      <div id="dirs" class="ff-dirs"></div>
+      <div class="row sub" style="margin-top:10px;justify-content:space-between">
+        <span><input type="checkbox" id="onlymedia" checked> 미디어 파일만 보기</span>
+        <details><summary>업로드 (선택 사항)</summary>
+          <div class="row" style="margin-top:6px"><input type="file" id="up" multiple><button id="upbtn" type="button">현재 폴더로 업로드</button></div>
+        </details>
+      </div>
+      <div id="files" style="margin-top:8px"></div>
+    </div>
+
+    <div class="ff-card" id="ff_output_location" style="margin-bottom:12px">
+      <h2 style="margin-bottom:6px">출력 저장 위치 <span class="sub">(모든 FFmpeg 모드에 공통 적용)</span></h2>
+      <div class="row">
+        <button type="button" id="b_save_pick">폴더 선택</button>
+        <span class="sub" id="b_save_label">선택 안 됨 · 기본 작업 폴더에 직접 저장됩니다.</span>
+        <button type="button" class="sm" id="b_save_clear">기본 폴더 사용</button>
+      </div>
+      <p class="sub" style="margin:6px 0 0">Windows 폴더 선택 창에서 지정한 폴더에 명령어 빌더, 영상 자르기, GIF 스튜디오, 직접 입력 결과가 바로 저장됩니다.</p>
+    </div>
+
+    <div class="ff-card">
+      <div class="ff-tabs" id="tabs">
+        <button type="button" data-tab="build" class="on">명령어 빌더</button>
+        <button type="button" data-tab="trim">✂ 영상 자르기</button>
+        <button type="button" data-tab="gif">🎞 GIF 스튜디오</button>
+        <button type="button" data-tab="raw">직접 입력 (모든 기능)</button>
+        <button type="button" data-tab="probe">미디어 정보</button>
+        <button type="button" data-tab="caps">코덱/필터 목록</button>
+      </div>
+
+      <div class="ff-panel on" id="tab_build">
+        <div class="ff-grid">
+          <label>입력 파일<select id="b_in"></select></label>
+          <label>출력 파일명 (확장자가 포맷 결정)<input id="b_out" value="output.mp4"></label>
+          <label>시작 시간 -ss (예: 00:01:30)<input id="b_ss"></label>
+          <label>길이 -t (예: 30 또는 00:00:30)<input id="b_t"></label>
+          <label>비디오 코덱<select id="b_vc">
+            <option value="default">자동(확장자 기준)</option><option>copy</option><option>libx264</option><option>libx265</option>
+            <option>libvpx-vp9</option><option>libsvtav1</option><option>h264_nvenc</option><option>hevc_nvenc</option>
+            <option value="none">비디오 제거(-vn)</option></select></label>
+          <label>화질 CRF (낮을수록 고화질, 예: 23)<input id="b_crf"></label>
+          <label>인코딩 속도 preset (x264/x265)<select id="b_preset"><option value="">(기본)</option>
+            <option>ultrafast</option><option>fast</option><option>medium</option><option>slow</option><option>veryslow</option></select></label>
+          <label>가로 크기 (세로 자동, 예: 1280)<input id="b_w"></label>
+          <label>FPS<input id="b_fps"></label>
+          <label>추가 비디오 필터 -vf<input id="b_vf" placeholder="transpose=1"></label>
+          <label>오디오 코덱<select id="b_ac">
+            <option value="default">자동(확장자 기준)</option><option>copy</option><option>aac</option><option>libmp3lame</option>
+            <option>libopus</option><option>flac</option><option>pcm_s16le</option><option value="none">오디오 제거(-an)</option></select></label>
+          <label>오디오 비트레이트 (예: 192k)<input id="b_ab"></label>
+          <label>볼륨 배율 (예: 1.5)<input id="b_vol"></label>
+          <label>추가 오디오 필터 -af<input id="b_af" placeholder="loudnorm"></label>
+        </div>
+        <div id="b_gifrow" class="sub" style="display:none;margin-top:10px"><input type="checkbox" id="b_gifopt" checked> GIF 팔레트 최적화 (권장) · 가로/FPS 비우면 480px / 15fps</div>
+        <label style="margin-top:10px">추가 옵션 (출력 파일 앞)<input id="b_extra" placeholder='-map 0 -metadata title="제목"'></label>
+        <pre id="b_prev"></pre>
+        <div class="row" style="margin-top:10px"><button class="pri" id="b_run" type="button">실행</button></div>
+      </div>
+
+      <div class="ff-panel" id="tab_trim">
+        <div class="ff-grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr));margin-bottom:10px">
+          <label>자를 파일 / 외부 링크<select id="t_in"></select></label>
+        </div>
+        <video id="t_vid" class="trim-video" controls preload="metadata" playsinline></video>
+        <p id="t_msg" class="sub ext-msg" style="margin:6px 0 0"></p>
+
+        <div class="trim-tl off" id="t_tl" aria-label="구간 선택 타임라인">
+          <div class="trim-track"></div>
+          <div class="trim-sel" id="t_sel"></div>
+          <div class="trim-h" id="t_hs" data-h="s" data-lb="시작"></div>
+          <div class="trim-h" id="t_he" data-h="e" data-lb="끝"></div>
+          <div class="trim-ph" id="t_ph"></div>
+        </div>
+        <div class="row trim-time"><span id="t_cur">0:00.000 / --</span><span id="t_len"></span></div>
+
+        <div class="row" id="t_seek" style="margin-top:8px">
+          <button type="button" class="sm" data-seek="-5">⏪ 5초</button>
+          <button type="button" class="sm" data-seek="-1">−1초</button>
+          <button type="button" class="sm" data-seek="-0.1">−0.1</button>
+          <button type="button" class="sm" id="t_pp">▶ 재생/정지</button>
+          <button type="button" class="sm" data-seek="0.1">+0.1</button>
+          <button type="button" class="sm" data-seek="1">+1초</button>
+          <button type="button" class="sm" data-seek="5">5초 ⏩</button>
+        </div>
+
+        <div class="ff-grid" style="margin-top:12px">
+          <div>
+            <label>시작 (예: 90 · 1:30.5 · 1:02:03)<input id="t_s" value="0:00.000" autocomplete="off"></label>
+            <button type="button" class="sm" id="t_sset" style="margin-top:6px">[ 현재 위치를 시작으로 (I)</button>
+          </div>
+          <div>
+            <label>끝 (비우면 끝까지)<input id="t_e" autocomplete="off"></label>
+            <button type="button" class="sm" id="t_eset" style="margin-top:6px">현재 위치를 끝으로 ] (O)</button>
+          </div>
+          <label>자르기 방식<select id="t_mode">
+            <option value="copy">빠른 자르기 — 재인코딩 없음 (즉시 완료)</option>
+            <option value="acc">정확히 자르기 — 재인코딩 (프레임 단위)</option></select></label>
+          <label>출력 파일명<input id="t_out"></label>
+          <label id="t_crfl" style="display:none">화질 CRF (낮을수록 고화질)<input id="t_crf" value="20" inputmode="numeric"></label>
+          <label id="t_prel" style="display:none">인코딩 속도 preset<select id="t_preset">
+            <option>veryfast</option><option>fast</option><option selected>medium</option><option>slow</option></select></label>
+        </div>
+        <p class="sub" style="margin:8px 0 0">
+          빠른 자르기는 재인코딩이 없어 즉시 끝나지만, 시작점이 직전 키프레임으로 앞당겨질 수 있습니다(끝 지점은 정확). 시작 장면을 프레임 단위로 맞추려면 정확히 자르기를 쓰세요. 출력 파일명을 <b>.gif</b>로 지정하면 자르기 방식과 관계없이 GIF로 인코딩하고 팔레트 최적화(480px · 15fps)를 자동 적용합니다.<br>
+          단축키: <b>Space</b> 재생/정지 · <b>I</b> 시작 지정 · <b>O</b> 끝 지정 · <b>←/→</b> 1초 이동 (Shift 누르면 0.1초) · 타임라인의 손잡이를 끌면 해당 장면이 바로 보입니다.
+        </p>
+        <pre id="t_prev"></pre>
+        <div class="row" style="margin-top:10px">
+          <button type="button" id="t_play">▶ 선택 구간 재생</button>
+          <span class="sub"><input type="checkbox" id="t_loop"> 반복</span>
+          <button class="pri" id="t_run" type="button">✂ 자르기 실행</button>
+          <span id="t_done" class="sub"></span>
+        </div>
+      </div>
+
+      <div class="ff-panel" id="tab_gif">
+        <div class="row" style="margin-bottom:6px">
+          <input id="g_url" style="flex:1;min-width:240px" placeholder="외부 URL을 붙여넣으면 바로 불러옵니다 (https://…/a.gif · .mp4 · .m3u8 등)" autocomplete="off" spellcheck="false">
+          <button type="button" id="g_urlgo" class="pri">URL 불러오기</button>
+        </div>
+        <p id="g_urlmsg" class="sub" style="margin:0 0 10px"></p>
+        <div class="ff-grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">
+          <label>입력 파일 (GIF · 영상 · 이미지)<select id="g_in"><option value="">파일 선택</option></select></label>
+          <label>출력 파일명<input id="g_out" value="optimized.gif"></label>
+          <label>가로 해상도<select id="g_width"><option value="320">320 px</option><option value="480" selected>480 px</option><option value="640">640 px</option><option value="800">800 px</option><option value="original">원본 크기</option></select></label>
+          <label>팔레트 색상 수<select id="g_colors"><option>64</option><option selected>128</option><option>192</option><option>256</option></select></label>
+        </div>
+        <div id="g_vidbox" style="display:none;margin-top:10px">
+          <video id="g_vid" class="trim-video" controls preload="metadata" playsinline style="max-height:300px"></video>
+          <p id="g_vmsg" class="sub ext-msg" style="margin:6px 0 0"></p>
+        </div>
+        <div id="g_gifbox" style="display:none;margin-top:10px">
+          <div id="g_ginfo" class="sub gif-meta"></div>
+          <canvas id="g_gcanvas" class="trim-video" style="max-height:320px;object-fit:contain"></canvas>
+          <img id="g_gimg" class="trim-video" style="display:none;max-height:320px;object-fit:contain" alt="GIF 미리보기">
+          <p id="g_gmsg" class="sub ext-msg" style="margin:6px 0 0"></p>
+          <div id="g_gctrl">
+            <div class="trim-tl off" id="g_gtl" aria-label="GIF 타임라인">
+              <div class="trim-track"></div>
+              <div class="trim-sel" id="g_gsel" style="left:0;width:0"></div>
+              <div class="trim-ph" id="g_gph"></div>
+            </div>
+            <div class="row trim-time"><span id="g_gcur">0:00.000 / --</span><span id="g_gframe">-- / -- 프레임</span></div>
+            <div class="row" id="g_gseek" style="margin-top:8px">
+              <button type="button" class="sm" data-gstep="-10">⏮ −10프레임</button>
+              <button type="button" class="sm" data-gstep="-1">◀ −1프레임</button>
+              <button type="button" class="sm" id="g_gpp">▶ 재생</button>
+              <button type="button" class="sm" data-gstep="1">+1프레임 ▶</button>
+              <button type="button" class="sm" data-gstep="10">+10프레임 ⏭</button>
+              <label class="sub" style="display:inline-flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="g_gloop" checked style="width:auto"> 반복</label>
+              <span class="row" style="gap:4px;align-items:center;margin-left:auto"><span class="sub">현재 프레임</span><input id="g_gcurms" type="number" min="10" max="60000" step="10" style="width:76px" title="타임라인에서 보고 있는 프레임의 표시 시간(ms, 10ms 단위)"><span class="sub">ms</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="ff-grid" id="g_convrow" style="display:none;margin-top:10px;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">
+          <div>
+            <label>시작 (예: 0 · 1:30.5)<input id="g_cstart" value="0" autocomplete="off"></label>
+            <button type="button" class="sm" id="g_vsset" style="margin-top:4px;display:none">[ 현재 위치를 시작으로</button>
+          </div>
+          <div>
+            <label>끝 (비우면 끝까지)<input id="g_cend" placeholder="비우면 끝까지" autocomplete="off"></label>
+            <button type="button" class="sm" id="g_veset" style="margin-top:4px;display:none">현재 위치를 끝으로 ]</button>
+          </div>
+          <label>추출 FPS<input id="g_cfps" type="number" min="1" max="50" value="15"></label>
+          <label>변환 가로 (px, 0=원본)<input id="g_cw" type="number" min="0" max="4096" value="480"></label>
+        </div>
+        <p class="sub" id="g_convnote" style="display:none;margin:6px 0 0">GIF가 아닌 영상/URL은 지정한 <b>시작~끝 구간</b>을 바로 GIF로 출력하거나, 아래에서 프레임을 분할해 특정 프레임 이미지로 내려받을 수 있습니다.</p>
+
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+          <div class="row">
+            <span class="sub" style="font-weight:600;color:var(--ink)">프레임 표시 시간(ms) 일괄 편집:</span>
+            <span class="row" style="gap:4px;align-items:center"><input id="g_msall" type="number" min="10" max="60000" step="10" value="20" style="width:76px" title="프레임 표시 시간(ms, 10ms 단위)"><span class="sub">ms</span><button type="button" id="g_msapply">전체에 적용</button><button type="button" id="g_msreset">ms 원래대로</button></span>
+          </div>
+          <div class="ff-grid" style="margin-top:10px">
+            <label>최적화 방식<select id="g_opt"><option value="diff" selected>자동 팔레트 최적화 (변경 영역 중심)</option><option value="full">전체 프레임 기준 팔레트</option></select></label>
+            <label>디더링<select id="g_dither"><option value="sierra2_4a" selected>Sierra 2-4a · 용량/화질 균형</option><option value="bayer">Bayer · 패턴형, 비교적 가벼움</option><option value="none">없음 · 최소 처리</option></select></label>
+            <label>재생 속도 (배속)<input id="g_speed" type="number" min="0.1" max="10" step="0.05" value="1" list="g_speed_list"><datalist id="g_speed_list"><option value="0.25"><option value="0.5"><option value="0.75"><option value="1"><option value="1.25"><option value="1.5"><option value="2"><option value="3"><option value="4"></datalist></label>
+            <label class="row" style="align-items:center"><input type="checkbox" id="g_loop" checked style="width:auto"> 무한 반복</label>
+          </div>
+          <p class="sub" style="margin:6px 0 0">GIF·영상 파일은 프레임을 분할하지 않아도 바로 속도를 편집해 출력할 수 있습니다(배속은 수정한 ms에 곱해집니다).</p>
+          <pre id="g_prev">GIF·영상 파일을 선택하면 분할 없이 바로 속도를 편집해 출력할 수 있습니다.</pre>
+          <div class="row" style="margin-top:10px"><button type="button" class="pri" id="g_run">GIF 최적화 출력</button><span id="g_done" class="sub"></span></div>
+          <div id="g_resbox" style="display:none;margin-top:10px">
+            <div id="g_resinfo" class="sub gif-meta"></div>
+            <canvas id="g_rescanvas" class="trim-video" style="max-height:320px;object-fit:contain"></canvas>
+            <img id="g_resimg" class="trim-video" style="display:none;max-height:320px;object-fit:contain" alt="최적화 결과 GIF 미리보기">
+            <div id="g_resctrl" style="display:none">
+              <div class="trim-tl off" id="g_restl" aria-label="결과 GIF 타임라인">
+                <div class="trim-track"></div>
+                <div class="trim-sel" id="g_ressel" style="left:0;width:0"></div>
+                <div class="trim-ph" id="g_resph"></div>
+              </div>
+              <div class="row trim-time"><span id="g_rescur">0:00.000 / --</span><span id="g_resframe">-- / -- 프레임</span></div>
+              <div class="row" id="g_resseek" style="margin-top:8px">
+                <button type="button" class="sm" data-gstep="-10">⏮ −10프레임</button>
+                <button type="button" class="sm" data-gstep="-1">◀ −1프레임</button>
+                <button type="button" class="sm" id="g_respp">▶ 재생</button>
+                <button type="button" class="sm" data-gstep="1">+1프레임 ▶</button>
+                <button type="button" class="sm" data-gstep="10">+10프레임 ⏭</button>
+                <label class="sub" style="display:inline-flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="g_resloop" checked style="width:auto"> 반복</label>
+                <span class="sub" style="margin-left:auto">단축키: <b>Space</b> 재생/일시정지</span>
+              </div>
+            </div>
+            <div class="row" style="margin-top:8px">
+              <a class="btn" id="g_resdl" download>⬇ 받기</a>
+              <button type="button" class="sm" id="g_resopen">📂 폴더 열기</button>
+              <button type="button" class="sm" id="g_resuse" style="display:none">입력으로 사용</button>
+              <button type="button" class="sm" id="g_resclose" style="margin-left:auto">닫기 ✕</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+          <div class="row">
+            <button type="button" id="g_extract">프레임 분할 (특정 프레임 다운로드용)</button>
+            <button type="button" id="g_all">전체 선택</button>
+            <button type="button" id="g_none">전체 해제</button>
+            <button type="button" id="g_invert">선택 반전</button>
+            <button type="button" id="g_odd" title="1, 3, 5… 번째 프레임만 선택">홀수 프레임만</button>
+            <button type="button" id="g_even" title="2, 4, 6… 번째 프레임만 선택">짝수 프레임만</button>
+            <span class="row" style="gap:4px;align-items:center"><input id="g_nth" type="number" min="2" max="50" value="3" style="width:60px"><button type="button" id="g_nthgo">개마다 1개 선택</button></span>
+            <select id="g_dlfmt" style="width:auto" title="다운로드 이미지 형식"><option value="png" selected>PNG (무손실)</option><option value="jpg">JPG (미리보기)</option></select>
+            <button type="button" id="g_archive" class="pri" disabled>선택 프레임 받기</button>
+            <button type="button" id="g_clear" disabled>임시 프레임 삭제</button>
+            <span class="sub" id="g_status">특정 프레임을 이미지로 저장하려면 프레임 분할을 실행하세요.</span>
+          </div>
+          <div class="row" id="g_rangebar" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)">
+            <span class="sub" style="font-weight:600;color:var(--ink)">구간 프레임 선택:</span>
+            <span class="row" style="gap:4px"><span class="sub">시작 프레임</span><input id="g_fstart" type="number" min="1" value="1" style="width:76px"></span>
+            <span class="row" style="gap:4px"><span class="sub">끝 프레임</span><input id="g_fend" type="number" min="1" value="1" style="width:76px"></span>
+            <button type="button" class="sm" id="g_range_apply">이 구간만 선택</button>
+            <button type="button" class="sm" id="g_range_reset">전체 선택</button>
+          </div>
+          <p class="sub">프레임 분할은 <b>원하는 프레임을 골라 PNG/JPG 이미지로 저장</b>하기 위한 기능입니다. 카드를 눌러 다중 선택 후 <b>선택 프레임 받기</b>를 누르면 1장일 땐 이미지 바로 저장, 2장 이상일 땐 선택한 프레임만 묶어 ZIP으로 내려받습니다(카드 아래 <b>⬇ 저장</b>으로 1장 즉시 다운로드도 가능). 페이지를 닫거나 <b>임시 프레임 삭제</b>를 누르면 정리되며 사용하지 않으면 1시간 후 자동 삭제됩니다.</p>
+          <div id="g_frames" class="gif-frame-grid"></div>
+        </div>
+      </div>
+
+      <div class="ff-panel" id="tab_raw">
+        <div class="row" style="margin-bottom:8px">
+          <select id="r_prog"><option>ffmpeg</option><option>ffprobe</option></select>
+          <select id="r_ex"><option value="">예시 불러오기...</option></select>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <input id="r_preset_name" type="text" placeholder="프리셋 이름" style="flex:1;min-width:150px">
+          <button type="button" class="sm" id="r_preset_save">현재 명령 저장</button>
+          <select id="r_preset_list" aria-label="저장된 프리셋" style="flex:1;min-width:180px">
+            <option value="">저장된 프리셋 선택</option>
+          </select>
+          <button type="button" class="sm" id="r_preset_load">불러오기</button>
+          <button type="button" class="sm" id="r_preset_delete">삭제</button>
+        </div>
+        <p class="sub" id="r_preset_msg" style="margin:0 0 8px">프리셋은 이 브라우저의 로컬 저장소에 보관되며, 같은 브라우저·프로필에서 다시 불러올 수 있습니다.</p>
+        <div class="ff-grid" style="margin-bottom:8px">
+          <label>{in} 파일<select id="r_in"></select></label>
+          <label>{in2} 파일 (두 번째 입력)<select id="r_in2"></select></label>
+        </div>
+        <textarea id="raw" rows="5" placeholder='-i input.mp4 -vf "scale=1280:-2" -c:v libx264 -crf 23 output.mp4'></textarea>
+        <div class="sub" style="margin:6px 0"><b>{in}</b>, <b>{in2}</b>, <b>{stem}</b> 치환 지원. 덮어쓰기(-y)는 자동 적용됩니다.</div>
+        <pre id="r_prev" style="max-height:120px"></pre>
+        <button class="pri" id="r_run" type="button" style="margin-top:8px">실행</button>
+      </div>
+
+      <div class="ff-panel" id="tab_probe">
+        <div class="row"><select id="p_file"></select><button id="p_go" class="pri" type="button">분석</button></div>
+        <pre id="p_out">파일을 골라 분석을 누르세요.</pre>
+      </div>
+
+      <div class="ff-panel" id="tab_caps">
+        <div class="row"><select id="c_kind"></select><input id="c_q" placeholder="검색 (예: 264, nvenc, scale)"></div>
+        <pre id="c_out"></pre>
+        <div class="row" style="margin-top:10px">
+          <input id="h_topic" placeholder="상세 옵션: encoder=libx264 / filter=scale / muxer=mp4" style="flex:1;min-width:260px">
+          <button id="h_go" type="button">보기</button>
+        </div>
+        <pre id="h_out"></pre>
+      </div>
+    </div>
+
+    <div class="ff-card"><h2>작업 내역</h2><div id="jobs" class="sub">아직 없습니다.</div></div>
+    </div>
+    <aside class="split-side" hidden><div class="pv"></div></aside>
+    </div>
+  </div>
+
+  <!-- ═══════════════ yt-dlp 뷰 ═══════════════ -->
+  <div id="view_yt" class="view">
+    <div class="split"><div class="split-main">
+    <div class="yt-head-meta">
+      <span class="sub" id="ytOutPath">저장 폴더 확인 중…</span>
+      <button type="button" class="small" id="ytOpenDir" title="파일 탐색기에서 저장 폴더 열기">📂 폴더 열기</button>
+    </div>
+    
+  <div class="ff-card" id="yt_output_location" style="margin-bottom:12px">
+      <h2 style="margin-bottom:6px">출력 저장 위치 <span class="sub">(yt-dlp 다운로드에 적용)</span></h2>
+      <div class="row">
+        <button type="button" id="yt_save_pick">폴더 선택</button>
+        <span class="sub" id="yt_save_label">선택 안 됨 · 기본 작업 폴더에 직접 저장됩니다.</span>
+        <button type="button" class="sm" id="yt_save_clear">기본 폴더 사용</button>
+      </div>
+      <p class="sub" style="margin:6px 0 0">Windows 폴더 선택 창에서 지정한 폴더에 다운로드 결과가 저장됩니다.</p>
+    </div>
+    
+    <div class="yt-main">
+      <section class="yt-panel" id="yt_controls">
+        <div class="seg" role="radiogroup" aria-label="받을 형식">
+          <label><input type="radio" name="kind" value="video" checked><span>영상 · MP4</span></label>
+          <label><input type="radio" name="kind" value="audio"><span>오디오 · MP3</span></label>
+        </div>
+        <label for="url">영상 주소</label>
+        <div class="row">
+          <input type="text" id="url" placeholder="https://…" autocomplete="off" spellcheck="false">
+          <button id="btnInfo" type="button">정보 확인</button>
+        </div>
+        <label class="check" for="playlist"><input type="checkbox" id="playlist"> 재생목록 전체 다운로드</label>
+        <p class="hint">켜면 재생목록에 포함된 모든 영상을 개별 작업으로 등록합니다. 끄면 현재 영상 하나만 다운로드합니다.</p>
+        <div class="field playlist-only" id="playlistConcurrencyWrap" hidden>
+          <label for="playlistConcurrency">동시 다운로드 개수</label>
+          <select id="playlistConcurrency">
+            <option value="1">1개 · 순차 처리</option>
+            <option value="2" selected>2개 · 권장</option>
+            <option value="3">3개</option>
+            <option value="4">4개</option>
+            <option value="5">5개</option>
+          </select>
+          <p class="hint">동시에 실행할 영상 수입니다. 기본 권장값은 2개이며 1~5개로 조절할 수 있습니다.</p>
+          <label for="playlistDelay">다음 묶음 다운로드 전 대기 시간</label>
+          <div class="row">
+            <input type="number" id="playlistDelay" min="0" max="3600" step="1" value="0" style="max-width:110px">
+            <span class="sub">초</span>
+          </div>
+          <p class="hint">다운로드 완료되면 다음 영상을 다운로드하기 전에 대기시간을 걸어 트래픽 차단을 방지합니다. 같은 묶음의 영상이 모두 완료된 후 설정한 시간만큼 대기하고 다음 묶음을 시작합니다.</p>
+        </div>
+        <div id="preview" hidden></div>
+
+        <div class="field grid2">
+          <div class="a-only">
+            <label for="abr">음질</label>
+            <select id="abr">
+              <option value="320" selected>최고 · 320 kbps</option>
+              <option value="v0">고음질 가변 · V0</option>
+              <option value="256">256 kbps</option>
+              <option value="192">192 kbps</option>
+              <option value="128">128 kbps</option>
+            </select>
+          </div>
+          <div class="v-only">
+            <label for="height">최대 화질</label>
+            <select id="height">
+              <option value="0">제한 없음</option>
+              <option value="2160">2160p</option>
+              <option value="1440">1440p</option>
+              <option value="1080" selected>1080p</option>
+              <option value="720">720p</option>
+              <option value="480">480p</option>
+              <option value="360">360p</option>
+            </select>
+          </div>
+          <div>
+            <label for="mode">받는 방식</label>
+            <select id="mode">
+              <option value="auto" selected>자동</option>
+              <option value="native">원본만</option>
+              <option value="convert">변환만</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint" id="modeHint"></p>
+        <label class="check a-only"><input type="checkbox" id="embed" checked> 제목·가수 태그와 커버 이미지 넣기</label>
+
+        <div class="field">
+          <label for="start">구간 지정 (선택)</label>
+          <div class="grid2">
+            <input type="text" id="start" placeholder="시작 0:00" autocomplete="off" inputmode="numeric">
+            <input type="text" id="end" placeholder="끝 (비우면 끝까지)" autocomplete="off" inputmode="numeric">
+          </div>
+          <p class="hint">초(90), 분:초(1:30), 시:분:초(1:02:03)로 입력합니다.</p>
+          <label class="check"><input type="checkbox" id="exact" checked> 시작·끝 지점을 정확히 자르기</label>
+        </div>
+
+        <details>
+          <summary>변환 · 쿠키 설정</summary>
+          <div class="field v-only">
+            <label for="crf">변환 화질 (CRF)</label>
+            <div class="range"><input type="range" id="crf" min="16" max="30" value="20"><output id="crfOut">20</output></div>
+          </div>
+          <div class="field v-only">
+            <label for="preset">인코딩 속도</label>
+            <select id="preset">
+              <option value="veryfast">veryfast</option>
+              <option value="fast">fast</option>
+              <option value="medium" selected>medium</option>
+              <option value="slow">slow</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="browser">브라우저 쿠키 사용</label>
+            <select id="browser">
+              <option value="" selected>사용 안 함</option>
+              <option value="chrome">Chrome</option>
+              <option value="edge">Edge</option>
+              <option value="firefox">Firefox</option>
+              <option value="brave">Brave</option>
+              <option value="opera">Opera</option>
+              <option value="vivaldi">Vivaldi</option>
+              <option value="chromium">Chromium</option>
+              <option value="safari">Safari</option>
+            </select>
+          </div>
+        </details>
+
+        <button class="primary" id="btnGo" type="button">다운로드</button>
+        <p id="formMsg" role="status"></p>
+      </section>
+
+      <section class="yt-panel">
+        <div class="files-head">
+          <h2>다운로드 작업</h2>
+          <button class="small" id="yt_cleanup" type="button">임시파일 정리</button>
+        </div>
+        <p class="sub">완료된 작업의 임시파일과 기록을 정리합니다. 실패·취소 작업의 이어받기 데이터는 보존됩니다.</p>
+        <div id="yt_jobs"><p class="sub">주소를 입력하고 다운로드를 누르면 여기에 표시됩니다.</p></div>
+
+        <div class="files-head">
+          <h2>현재 폴더의 저장 파일</h2>
+          <button class="small" id="btnYtRefresh" type="button">새로고침</button>
+        </div>
+        <ul class="files" id="yt_files"></ul>
+      </section>
+    </div>
+    </div>
+    <aside class="split-side" hidden><div class="pv"></div></aside>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='ff.js', v=asset_v) }}"></script>
+<script src="{{ url_for('static', filename='yt.js', v=asset_v) }}"></script>
+</body>
+</html>
