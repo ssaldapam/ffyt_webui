@@ -1,1 +1,4 @@
-IyBMb2NhbCBjb25maWd1cmF0aW9uIGFuZCBydW50aW1lIGRhdGEKL2Zmd2ViX2NvbmZpZy5qc29uCi8ueXRfd29yay8KL19fcHljYWNoZV9fLw==
+# Local configuration and runtime data
+/ffweb_config.json
+/.yt_work/
+/__pycache__/
